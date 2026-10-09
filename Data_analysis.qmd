@@ -1,0 +1,865 @@
+---
+title: "Database and host removal effect on metagenomic results"
+format: html
+editor: visual
+author: Melanie Medina López
+---
+
+## Purpose
+
+This analysis aims to evaluate the effect of bioinformatic host depletion and database selection on the metagenome and metagenomic-based diagnostic potential. We will use potato plant tissue samples infected with the fungal pathogen *Verticillium,* the bacterial pathogen *Pectobacterium,* or uninfected tissue to test how host depletion and database selection impacts conclusions aimed at understanding microbial community analysis and diagnostic of plant diseases.
+
+### Experimental groups
+
+| Group | Host-depletion | Database      |
+|-------|----------------|---------------|
+| PT    | depleted       | Targeted      |
+| PS    | depleted       | Standard      |
+| PL    | depleted       | Comprehensive |
+| NPT   | nondepleted    | Targeted      |
+| NPS   | nondepleted    | Standard      |
+| NPL   | nondepleted    | Comprehensive |
+
+### Load libraries
+
+```{r, message=FALSE, warning=FALSE}
+library(phyloseq)
+library(ggplot2)
+library(vegan)
+library(dplyr)
+library(tidyr)
+library(tibble)
+library(patchwork)
+library(microbiome)
+library(shapes)
+library(ggpubr)
+library(RColorBrewer)
+library(DESeq2)
+```
+
+### Load files in prep for phyloseq
+
+```{r}
+setwd("/Users/DrMethanie/Documents/GitHub/Database_opinion/Phyloseq_inputs")
+otu_NPT  <- read.csv("OTU_NPS.csv",    row.names = 1, check.names = FALSE)
+otu_PT   <- read.csv("OTU_PS.csv",     row.names = 1, check.names = FALSE)
+otu_PS   <- read.csv("OTU_PK.csv",     row.names = 1, check.names = FALSE)
+otu_NPS  <- read.csv("OTU_NPK.csv",    row.names = 1, check.names = FALSE)
+
+tax_NPT  <- read.csv("Taxa_NPS.csv",   row.names = 1, check.names = FALSE)
+tax_PT   <- read.csv("Taxa_PS.csv",    row.names = 1, check.names = FALSE)
+tax_PS   <- read.csv("Taxa_PK.csv",    row.names = 1, check.names = FALSE)
+tax_NPS  <- read.csv("Taxa_NPK.csv",   row.names = 1, check.names = FALSE)
+
+meta_NPT <- read.csv("Sample_NPS.csv", row.names = 1, check.names = FALSE)
+meta_PT  <- read.csv("Sample_PS.csv",  row.names = 1, check.names = FALSE)
+meta_PS  <- read.csv("Sample_PK.csv",  row.names = 1, check.names = FALSE)
+meta_NPS <- read.csv("Sample_NPK.csv", row.names = 1, check.names = FALSE)
+```
+
+### File cleanup
+
+```{r}
+tax_cols <- c("Domain", "Phylum", "Class", "Order",
+              "Family", "Genus", "Species")
+
+prepare_method <- function(otu, tax, meta, prefix) {
+  rownames(otu) <- paste0(prefix, "_", rownames(otu))
+  rownames(tax) <- paste0(prefix, "_", rownames(tax))
+  tax           <- tax[, intersect(tax_cols, colnames(tax)), drop = FALSE]
+  colnames(otu) <- paste0(prefix, "_", colnames(otu))
+  rownames(meta) <- paste0(prefix, "_", rownames(meta))
+  meta[] <- lapply(meta, function(x) if (is.character(x)) trimws(x) else x)
+  list(otu = otu, tax = tax, meta = meta)
+}
+
+d_NPT <- prepare_method(otu_NPT, tax_NPT, meta_NPT, "NPT")
+d_PT  <- prepare_method(otu_PT,  tax_PT,  meta_PT,  "PT")
+d_PS  <- prepare_method(otu_PS,  tax_PS,  meta_PS,  "PS")
+d_NPS <- prepare_method(otu_NPS, tax_NPS, meta_NPS, "NPS")
+```
+
+## Merge all files and hand-off to phyloseq
+
+```{r}
+
+all_taxa    <- unique(c(rownames(d_NPT$otu), rownames(d_PT$otu),
+                        rownames(d_PS$otu),  rownames(d_NPS$otu)))
+all_samples <- c(colnames(d_NPT$otu), colnames(d_PT$otu),
+                 colnames(d_PS$otu),  colnames(d_NPS$otu))
+
+otu_merged <- matrix(0, nrow = length(all_taxa), ncol = length(all_samples),
+                     dimnames = list(all_taxa, all_samples))
+for (d in list(d_NPT, d_PT, d_PS, d_NPS))
+  
+  otu_merged[rownames(d$otu), colnames(d$otu)] <- as.matrix(d$otu)
+
+tax_merged  <- do.call(rbind, list(d_NPT$tax, d_PT$tax,
+                                   d_PS$tax,  d_NPS$tax))
+meta_merged <- do.call(rbind, list(d_NPT$meta, d_PT$meta,
+                                   d_PS$meta,  d_NPS$meta))
+
+meta_merged$Treatment <- factor(trimws(meta_merged$Treatment),
+                                levels = c("Healthy","Pectobacterium","Verticillium"))
+meta_merged$Method    <- factor(meta_merged$Method,
+                                levels = c("NPT","PT","NPS","PS"))
+meta_merged$Host      <- factor(meta_merged$Host,
+                                levels = c("Non-potato","Potato"))
+meta_merged$Database  <- factor(meta_merged$Database,
+                                levels = c("CBDB","Kraken Pluspf"))
+meta_merged$Method_Treatment <- interaction(meta_merged$Method,
+                                            meta_merged$Treatment, sep = " | ")
+
+ps <- phyloseq(
+  otu_table(as.matrix(otu_merged), taxa_are_rows = TRUE),
+  tax_table(as.matrix(tax_merged)),
+  sample_data(meta_merged))
+
+ps
+```
+
+### Create separate phyloseq objects per method
+
+```{r}
+
+ps_CBDB   <- prune_samples(sample_data(ps)$Database == "CBDB", ps)
+ps_CBDB   <- prune_taxa(taxa_sums(ps_CBDB) > 0, ps_CBDB)
+
+ps_Kraken <- prune_samples(sample_data(ps)$Database == "Kraken Pluspf", ps)
+ps_Kraken <- prune_taxa(taxa_sums(ps_Kraken) > 0, ps_Kraken)
+
+
+get_method <- function(ps_obj, method_name) {
+  meta  <- as(sample_data(ps_obj), "data.frame")
+  keep  <- meta$Method == method_name
+  ps_m  <- prune_samples(keep, ps_obj)
+  ps_m  <- prune_taxa(taxa_sums(ps_m) > 0, ps_m)
+  sample_names(ps_m) <- sub("^[A-Z]+_", "", sample_names(ps_m))
+  return(ps_m)
+}
+
+ps_NPT <- get_method(ps, "NPT")
+ps_PT  <- get_method(ps, "PT")
+ps_NPS <- get_method(ps, "NPS")
+ps_PS  <- get_method(ps, "PS")
+
+```
+
+### Create color palette for visualizations
+
+```{r}
+col_treatment <- c(Healthy        = "#2ecc71",
+                   Pectobacterium = "#e67e22",
+                   Verticillium   = "#e74c3c")
+col_method    <- c(NPT = "#3498db", PT  = "#9b59b6",
+                   NPS = "#f39c12", PS  = "#e74c3c")
+col_database  <- c(CBDB           = "#2980b9",
+                   "Kraken Pluspf" = "#c0392b")
+col_host      <- c("Non-potato"   = "#7f8c8d",
+                   Potato         = "#27ae60")
+```
+
+### Classification rate
+
+```{r}
+rate_df <- data.frame(
+  Sample       = names(sample_sums(ps)),
+  Reads        = sample_sums(ps),
+  Unclassified = as.numeric(sample_data(ps)$Unclassified),
+  Method       = as.character(sample_data(ps)$Method),
+  Treatment    = as.character(sample_data(ps)$Treatment),
+  Database     = as.character(sample_data(ps)$Database),
+  Host         = as.character(sample_data(ps)$Host)
+)
+
+rate_df$TotalReads     <- rate_df$Reads + rate_df$Unclassified
+rate_df$Pct_Classified <- 100 * rate_df$Reads / rate_df$TotalReads
+
+rate_df$Treatment <- factor(rate_df$Treatment,
+                            levels = c("Healthy","Pectobacterium","Verticillium"))
+
+
+p_A <- ggplot(rate_df, aes(x = Treatment, y = Pct_Classified, fill = Method)) +
+  geom_boxplot(outlier.shape = 21, alpha = 0.85) +
+  geom_jitter(aes(colour = Method), width = 0.15, size = 2.5, alpha = 0.7) +
+  facet_wrap(~ Method, nrow = 1,
+             labeller = labeller(Method = c(
+               NPT = "NPT\n(CBDB, No Potato)",
+               PT  = "PT\n(CBDB, Potato)",
+               NPS = "NPS\n(Kraken, No Potato)",
+               PS  = "PS\n(Kraken, Potato)"))) +
+  scale_fill_manual(values   = col_method) +
+  scale_colour_manual(values = col_method) +
+  scale_y_continuous(labels = function(x) paste0(x, "%")) +
+  labs(title = "A. Classification Rates — Same Samples, 4 Pipelines",
+       x = "Treatments", y = "Classified Reads (%)") +
+  theme_bw(base_size = 16) +
+  theme(legend.position  = "none",
+        strip.background = element_rect(fill = "#2c3e50"),
+        strip.text       = element_text(colour = "white", face = "bold", size = 14),
+        axis.text.x      = element_text(angle = 30, hjust = 1, size = 14),
+        axis.text.y      = element_text(size = 14),
+        axis.title       = element_text(size = 16, face = "bold"),
+        plot.title       = element_text(face = "bold", size = 18))
+p_A
+```
+
+### Classification diversity
+
+```{r}
+get_genera <- function(ps_obj) unique(na.omit(as.data.frame(tax_table(ps_obj))$Genus))
+
+taxa_NPT <- get_genera(ps_NPT)
+taxa_PT  <- get_genera(ps_PT)
+taxa_NPS <- get_genera(ps_NPS)
+taxa_PS  <- get_genera(ps_PS)
+
+taxa_counts <- data.frame(
+  Method   = factor(c("NPT","PT","NPS","PS"), levels = c("NPT","PT","NPS","PS")),
+  Database = c("CBDB","CBDB","Kraken","Kraken"),
+  Host     = c("No Potato","Potato","No Potato","Potato"),
+  Total    = c(length(taxa_NPT), length(taxa_PT),
+               length(taxa_NPS), length(taxa_PS))
+)
+
+cat("\nTaxa detected per method:\n"); print(taxa_counts)
+cat("\nGenus overlap:\n")
+cat("NPT vs PT  (host, CBDB):   ", length(intersect(taxa_NPT, taxa_PT)),  "\n")
+cat("NPS vs PS  (host, Kraken): ", length(intersect(taxa_NPS, taxa_PS)),  "\n")
+cat("NPT vs NPS (database):     ", length(intersect(taxa_NPT, taxa_NPS)), "\n")
+cat("PT  vs PS  (database):     ", length(intersect(taxa_PT,  taxa_PS)),  "\n")
+cat("All 4 shared:              ", length(Reduce(intersect,
+                                   list(taxa_NPT, taxa_PT,
+                                        taxa_NPS, taxa_PS))), "\n")
+
+p_B <- ggplot(taxa_counts, aes(x = Method, y = Total, fill = Database)) +
+  geom_col(width = 0.6) +
+  geom_text(aes(label = scales::comma(Total)),
+            vjust = -0.5, size = 4.5, fontface = "bold") +
+  scale_fill_manual(values = c(CBDB = "#2980b9", Kraken = "#c0392b")) +
+  scale_y_continuous(labels = scales::comma,
+                     expand = expansion(mult = c(0, 0.15))) +
+  labs(title    = "B. Total Genera Detected per Pipeline",
+       subtitle = "Kraken detects orders of magnitude more taxa than CBDB from identical DNA",
+       x = NULL, y = "Number of Genera") +
+  theme_bw(base_size = 16) +
+  theme(legend.position = "right",
+        plot.title      = element_text(face = "bold"))
+p_B
+
+# Taxa overlap bar chart for poster
+overlap_plot_df <- data.frame(
+  Comparison = c("NPT vs PT\n(Host effect, CBDB)",
+                 "NPS vs PS\n(Host effect, Kraken)",
+                 "NPT vs NPS\n(Database effect, no potato)",
+                 "PT vs PS\n(Database effect, potato)"),
+  Shared     = c(length(intersect(taxa_NPT, taxa_PT)),
+                 length(intersect(taxa_NPS, taxa_PS)),
+                 length(intersect(taxa_NPT, taxa_NPS)),
+                 length(intersect(taxa_PT,  taxa_PS))),
+  Method_A   = c("NPT", "NPS", "NPT", "PT"),
+  Method_B   = c("PT",  "PS",  "NPS", "PS")
+)
+
+# Use Method_A color for each bar
+overlap_plot_df$fill <- col_method[overlap_plot_df$Method_A]
+
+p_overlap <- ggplot(overlap_plot_df,
+                    aes(x = reorder(Comparison, Shared),
+                        y = Shared, fill = fill)) +
+  geom_col(width = 0.6) +
+  geom_text(aes(label = Shared), hjust = -0.2, size = 5, fontface = "bold") +
+  coord_flip() +
+  scale_fill_identity(guide = "legend",
+                      labels = overlap_plot_df$Comparison,
+                      breaks = overlap_plot_df$fill) +
+  scale_y_continuous(limits = c(0, max(overlap_plot_df$Shared) * 1.2)) +
+  labs(title    = "Shared Genera Between Pipeline Pairs",
+       subtitle = "Same 13 metagenome samples — only pipeline decisions differ",
+       x = NULL, y = "Number of Shared Genera") +
+  theme_bw(base_size = 16) +
+  theme(legend.position = "none",
+        plot.title      = element_text(face = "bold"))
+p_overlap
+
+```
+
+### Procrustes analysis
+
+```{r}
+clr_NPT <- microbiome::transform(ps_NPT, "clr")
+clr_PT  <- microbiome::transform(ps_PT,  "clr")
+clr_NPS <- microbiome::transform(ps_NPS, "clr")
+clr_PS  <- microbiome::transform(ps_PS,  "clr")
+
+ord_NPT <- ordinate(clr_NPT, method = "PCoA", distance = "euclidean")
+ord_PT  <- ordinate(clr_PT,  method = "PCoA", distance = "euclidean")
+ord_NPS <- ordinate(clr_NPS, method = "PCoA", distance = "euclidean")
+ord_PS  <- ordinate(clr_PS,  method = "PCoA", distance = "euclidean")
+
+run_procrustes <- function(ord_a, ord_b, label_a, label_b, ps_a) {
+  scores_a <- ord_a$vectors[, 1:2]
+  scores_b <- ord_b$vectors[, 1:2]
+  shared   <- intersect(rownames(scores_a), rownames(scores_b))
+  prot     <- protest(scores_a[shared, ], scores_b[shared, ],
+                      permutations = 999)
+  corr  <- round(sqrt(1 - prot$ss), 3)
+  p_val <- prot$signif
+  cat("\n", label_a, "vs", label_b,
+      "| r =", corr, "| p =", p_val, "\n")
+
+  meta <- as(sample_data(ps_a), "data.frame")
+  df   <- data.frame(
+    x_from   = prot$X[, 1],    y_from = prot$X[, 2],
+    x_to     = prot$Yrot[, 1], y_to   = prot$Yrot[, 2],
+    SampleID = shared
+  )
+  df <- left_join(df,
+                  data.frame(SampleID  = rownames(meta),
+                             Treatment = as.character(meta$Treatment)),
+                  by = "SampleID")
+
+  return(list(df = df, corr = corr, p_val = p_val,
+              label_a = label_a, label_b = label_b))
+}
+
+# Run all four comparisons and collect data
+proc1 <- run_procrustes(ord_NPT, ord_PT,  "NPT", "PT",  ps_NPT)
+proc2 <- run_procrustes(ord_NPS, ord_PS,  "NPS", "PS",  ps_NPS)
+proc3 <- run_procrustes(ord_NPT, ord_NPS, "NPT", "NPS", ps_NPT)
+proc4 <- run_procrustes(ord_PT,  ord_PS,  "PT",  "PS",  ps_PT)
+
+# Fixed axis limits — manually set same for ALL four panels
+x_lim <- c(-0.4, 0.4)
+y_lim <- c(-0.2, 0.3)
+
+# Function to build plot with fixed axis limits
+make_proc_plot <- function(proc_result) {
+  df    <- proc_result$df
+  corr  <- proc_result$corr
+  p_val <- proc_result$p_val
+  la    <- proc_result$label_a
+  lb    <- proc_result$label_b
+
+  ggplot(df) +
+    geom_segment(aes(x = x_from, y = y_from,
+                     xend = x_to, yend = y_to,
+                     colour = Treatment),
+                 arrow     = arrow(length = unit(0.2, "cm")),
+                 linewidth = 0.7, alpha = 0.8) +
+    geom_point(aes(x = x_from, y = y_from, colour = Treatment),
+               size = 3) +
+    geom_point(aes(x = x_to, y = y_to, colour = Treatment),
+               size = 3, shape = 17) +
+    scale_colour_manual(values = col_treatment) +
+    # Fixed axis limits — same for all panels
+    coord_cartesian(xlim = x_lim, ylim = y_lim) +
+    annotate("text", x = x_lim[2], y = y_lim[2],
+             label    = paste0("r = ", corr, "\np = ", p_val),
+             hjust    = 1.1, vjust = 1.5,
+             size     = 4.5, fontface = "bold") +
+    labs(title    = paste0("Procrustes: ", la, " vs ", lb),
+         subtitle = "Arrows = displacement of same sample between pipelines",
+         x = "PC1", y = "PC2") +
+    theme_bw(base_size = 16) +
+    theme(legend.position = "right")
+}
+
+p_proc1 <- make_proc_plot(proc1)
+p_proc2 <- make_proc_plot(proc2)
+p_proc3 <- make_proc_plot(proc3)
+p_proc4 <- make_proc_plot(proc4)
+
+p_C <- (p_proc1 | p_proc2) / (p_proc3 | p_proc4) +
+  plot_annotation(
+    title    = "C. Procrustes Analysis — Same Samples, Different Pipelines",
+    subtitle = "Short arrows = pipelines agree | Long arrows = pipeline changes conclusions",
+    theme    = theme(plot.title    = element_text(size = 15, face = "bold"),
+                     plot.subtitle = element_text(size = 11))
+  )
+
+p_C
+```
+
+### Generalized Procrustes analysis
+
+```{r}
+get_scores <- function(ord, prefix) {
+  scores <- ord$vectors[, 1:2]
+  # strip method prefix, then strip everything from the first period onward
+  clean_names <- sub(paste0("^", prefix, "_"), "", rownames(scores))
+  clean_names <- sub("\\..*$", "", clean_names)
+  rownames(scores) <- clean_names
+  scores
+}
+
+meta_lookup <- as(sample_data(ps_NPT), "data.frame")
+meta_lookup$SampleID <- sub("^NPT_", "", rownames(meta_lookup))
+meta_lookup$SampleID <- sub("\\..*$", "", meta_lookup$SampleID)
+
+
+sub("\\..*$", "", "KH1.cladeReads")
+# should return "KH1"
+
+```
+
+```{r}
+
+get_scores <- function(ord, prefix) {
+  scores <- ord$vectors[, 1:2]
+  rownames(scores) <- sub(paste0("^", prefix, "_"), "", rownames(scores))
+  scores
+}
+
+scores_NPT <- get_scores(ord_NPT, "NPT")
+scores_PT  <- get_scores(ord_PT,  "PT")
+scores_NPS <- get_scores(ord_NPS, "NPS")
+scores_PS  <- get_scores(ord_PS,  "PS")
+
+# ---- 2. Keep only samples present in ALL four methods ----
+shared_samples <- Reduce(intersect, list(rownames(scores_NPT), rownames(scores_PT),
+                                          rownames(scores_NPS), rownames(scores_PS)))
+
+scores_NPT <- scores_NPT[shared_samples, ]
+scores_PT  <- scores_PT[shared_samples, ]
+scores_NPS <- scores_NPS[shared_samples, ]
+scores_PS  <- scores_PS[shared_samples, ]
+
+# ---- 3. Assemble into the [landmarks x dims x configs] array procGPA expects ----
+gpa_array <- array(
+  data = c(as.matrix(scores_NPT), as.matrix(scores_PT),
+           as.matrix(scores_NPS), as.matrix(scores_PS)),
+  dim = c(length(shared_samples), 2, 4),
+  dimnames = list(shared_samples, c("PC1", "PC2"), c("NPT", "PT", "NPS", "PS"))
+)
+
+# ---- 4. Run Generalized Procrustes Analysis ----
+# scale = TRUE  -> allows isotropic rescaling so methods with different PCoA magnitudes are comparable
+# reflect = TRUE -> allows mirror-flips, since PCoA axis sign is arbitrary and shouldn't count as "disagreement"
+gpa_res <- procGPA(gpa_array, scale = TRUE, reflect = TRUE)
+
+# rmsd = each method's root-mean-square deviation from the GPA consensus shape
+# lower rmsd = that method agrees more closely with the overall consensus
+rmsd_df <- data.frame(Method = dimnames(gpa_array)[[3]],
+                       RMSD   = round(gpa_res$rmsd, 3))
+print(rmsd_df)
+
+# ---- 5. Reshape GPA-rotated coordinates into a tidy data frame ----
+rotated <- gpa_res$rotated
+
+# procGPA() drops dimnames on $rotated — restore them from the original input array
+dimnames(rotated) <- dimnames(gpa_array)
+
+gpa_df <- do.call(rbind, lapply(seq_len(dim(rotated)[3]), function(i) {
+  data.frame(
+    SampleID = dimnames(rotated)[[1]],
+    Method   = dimnames(rotated)[[3]][i],
+    x        = rotated[, 1, i],
+    y        = rotated[, 2, i]
+  )
+}))
+
+# ---- 6. Attach Treatment metadata (base sample ID, from any one of the original sample_data tables) ----
+meta_lookup <- as(sample_data(ps_NPT), "data.frame")
+meta_lookup$SampleID <- sub("^NPT_", "", rownames(meta_lookup))
+
+gpa_df <- left_join(gpa_df,
+                    meta_lookup[, c("SampleID", "Treatment")],
+                    by = "SampleID")
+gpa_df$Treatment <- factor(gpa_df$Treatment,
+                           levels = c("Healthy", "Pectobacterium", "Verticillium"))
+
+# ---- 7. Compute Treatment x Method centroids ----
+centroid_df <- gpa_df %>%
+  group_by(Method, Treatment) %>%
+  summarise(x = mean(x), y = mean(y), .groups = "drop")
+
+# ---- 8. Build the layered plot ----
+rmsd_caption <- paste0("GPA agreement (RMSD from consensus): ",
+                        paste(rmsd_df$Method, rmsd_df$RMSD, sep = " = ", collapse = "   |   "))
+
+p_gpa <- ggplot() +
+  # Layer 1: faint spider lines — same sample, tracked across methods
+  geom_path(data = gpa_df, aes(x = x, y = y, group = SampleID),
+            colour = "grey70", alpha = 0.4, linewidth = 0.3) +
+  # Layer 2: individual sample points, coloured by Method
+  geom_point(data = gpa_df, aes(x = x, y = y, colour = Method),
+             size = 1.8, alpha = 0.45) +
+  # Layer 3: Treatment centroids per Method, connected across methods
+  geom_path(data = centroid_df, aes(x = x, y = y, group = Treatment),
+            colour = "black", linewidth = 0.6, linetype = "dashed") +
+  geom_point(data = centroid_df, aes(x = x, y = y, colour = Method, shape = Treatment),
+             size = 5, stroke = 1.1) +
+  scale_colour_manual(values = col_method) +
+  labs(
+    title    = "Generalized Procrustes Alignment — All 4 Pipelines, Same Samples",
+    subtitle = "Faint lines/points = individual samples across pipelines | Bold shapes = Treatment-group centroids per pipeline",
+    caption  = rmsd_caption,
+    x = "GPA-aligned PC1", y = "GPA-aligned PC2"
+  ) +
+  theme_bw(base_size = 16) +
+  theme(legend.position = "right",
+        plot.title      = element_text(face = "bold", size = 16),
+        plot.caption    = element_text(size = 10, hjust = 0))
+
+p_gpa
+```
+
+```{r}
+
+# ---- Convex hull polygons — spread of each Treatment group across methods ----
+hull_df <- gpa_df %>%
+  group_by(Treatment) %>%
+  dplyr::slice(chull(x, y)) %>%
+  ungroup()
+
+# ---- Build the layered plot ----
+p_gpa <- ggplot() +
+  # Layer 0: convex hull polygons — how far each Treatment group spreads due to Method
+  geom_polygon(data = hull_df, aes(x = x, y = y, fill = Treatment, group = Treatment),
+               alpha = 0.12, colour = NA) +
+  # Layer 1: faint spider lines — same sample, tracked across methods
+  geom_path(data = gpa_df, aes(x = x, y = y, group = SampleID),
+            colour = "grey70", alpha = 0.4, linewidth = 0.3) +
+  # Layer 2: individual sample points — Treatment = colour, Method = shape
+  geom_point(data = gpa_df, aes(x = x, y = y, colour = Treatment, shape = Method),
+             size = 2.2, alpha = 0.6) +
+  # Layer 3: Treatment centroids per Method, connected across methods within Treatment
+  geom_path(data = centroid_df, aes(x = x, y = y, group = Treatment, colour = Treatment),
+            linewidth = 0.6, linetype = "dashed") +
+  geom_point(data = centroid_df, aes(x = x, y = y, colour = Treatment, shape = Method),
+             size = 5, stroke = 1.2) +
+  scale_colour_manual(values = col_treatment) +
+  scale_fill_manual(values = col_treatment) +
+  scale_shape_manual(values = c(NPT = 16, PT = 17, NPS = 15, PS = 18)) +
+  labs(
+    title    = "Generalized Procrustes Alignment — Sample-Type Spread Across Pipelines",
+    subtitle = "Shaded areas = spread of each sample type due to method | Bold shapes = Method-specific centroid per sample type",
+    caption  = rmsd_caption,
+    x = "GPA-aligned PC1", y = "GPA-aligned PC2"
+  ) +
+  theme_bw(base_size = 16) +
+  theme(legend.position = "right",
+        plot.title      = element_text(face = "bold", size = 16),
+        plot.caption    = element_text(size = 10, hjust = 0))
+
+p_gpa
+```
+
+```{r}
+ggsave("procrustes_gpa_plot.png", plot = p_gpa,
+       width = 16, height = 8, units = "in", dpi = 300)
+```
+
+```{r}
+# install.packages(c("gganimate", "gifski"))  # gifski renders to GIF
+library(gganimate)
+library(gifski)
+
+# ---- 1. Pick 3 random samples to highlight ----
+# One per Treatment group tends to tell a better story than fully random —
+# comment out and use the alternative below if you'd rather have pure random draws
+set.seed(42)  # remove/change this if you want a different draw each run
+
+highlight_samples <- gpa_df %>%
+  distinct(SampleID, Treatment) %>%
+  group_by(Treatment) %>%
+  slice_sample(n = 1) %>%
+  ungroup() %>%
+  pull(SampleID)
+
+# highlight_samples <- sample(unique(gpa_df$SampleID), 3)  # fully random alternative
+
+# ---- 2. Build a "step" variable so gganimate knows the order to animate through ----
+method_order <- c("NPT", "PT", "NPS", "PS")
+
+highlight_df <- gpa_df %>%
+  filter(SampleID %in% highlight_samples) %>%
+  mutate(step = match(Method, method_order)) %>%
+  arrange(SampleID, step)
+
+# ---- 3. Add the animated highlight layers on top of your existing static plot ----
+p_anim <- p_gpa +
+  # growing trail behind each highlighted sample
+  geom_path(data = highlight_df,
+            aes(x = x, y = y, group = SampleID),
+            colour = "black", linewidth = 1.3, alpha = 0.9) +
+  # the "current position" dot at the tip of the trail
+  geom_point(data = highlight_df,
+             aes(x = x, y = y, group = SampleID),
+             colour = "black", size = 5) +
+  # label so you can tell the 3 highlighted samples apart
+  geom_text(data = highlight_df,
+            aes(x = x, y = y, label = SampleID, group = SampleID),
+            vjust = -1.3, fontface = "bold", size = 4, colour = "black") +
+  labs(subtitle = "Black trail = highlighted sample path across pipelines | Step: {round(frame_along)}") +
+  transition_reveal(step)
+
+# ---- 4. Render and save ----
+anim_out <- gganimate::animate(p_anim,
+                               nframes   = 100,
+                               fps       = 10,
+                               end_pause = 20,
+                               width     = 1600,   # 2:1 ratio in pixels
+                               height    = 800,
+                               res       = 150,
+                               renderer  = gganimate::gifski_renderer())
+
+
+```
+
+```{r}
+gifski(png_files = anim_out,
+       gif_file  = "procrustes_sample_paths.gif",
+       width     = 900,
+       height    = 700,
+       delay     = 1/10) 
+```
+
+```{r}
+get_scores <- function(ord, prefix) {
+  scores <- ord$vectors[, 1:2]
+  clean_names <- sub(paste0("^", prefix, "_"), "", rownames(scores))
+  clean_names <- sub("\\..*$", "", clean_names)
+  rownames(scores) <- clean_names
+  scores
+}
+
+scores_NPT <- get_scores(ord_NPT, "NPT")
+scores_PT  <- get_scores(ord_PT,  "PT")
+scores_NPS <- get_scores(ord_NPS, "NPS")
+scores_PS  <- get_scores(ord_PS,  "PS")
+
+# ============================================================
+# 4. KEEP ONLY SAMPLES PRESENT IN ALL FOUR METHODS
+# ============================================================
+shared_samples <- Reduce(intersect, list(rownames(scores_NPT), rownames(scores_PT),
+                                          rownames(scores_NPS), rownames(scores_PS)))
+
+scores_NPT <- scores_NPT[shared_samples, ]
+scores_PT  <- scores_PT[shared_samples, ]
+scores_NPS <- scores_NPS[shared_samples, ]
+scores_PS  <- scores_PS[shared_samples, ]
+
+# ============================================================
+# 5. GENERALIZED PROCRUSTES ANALYSIS (GPA)
+# ============================================================
+gpa_array <- array(
+  data = c(as.matrix(scores_NPT), as.matrix(scores_PT),
+           as.matrix(scores_NPS), as.matrix(scores_PS)),
+  dim = c(length(shared_samples), 2, 4),
+  dimnames = list(shared_samples, c("PC1", "PC2"), c("NPT", "PT", "NPS", "PS"))
+)
+
+gpa_res <- procGPA(gpa_array, scale = TRUE, reflect = TRUE)
+
+rmsd_df <- data.frame(Method = dimnames(gpa_array)[[3]],
+                       RMSD   = round(gpa_res$rmsd, 3))
+print(rmsd_df)
+
+rmsd_caption <- paste0("GPA agreement (RMSD from consensus): ",
+                        paste(rmsd_df$Method, rmsd_df$RMSD, sep = " = ", collapse = "   |   "))
+
+# ============================================================
+# 6. RESHAPE GPA-ROTATED COORDINATES INTO A TIDY DATA FRAME
+# ============================================================
+rotated <- gpa_res$rotated
+dimnames(rotated) <- dimnames(gpa_array)   # procGPA drops dimnames — restore them
+
+gpa_df <- do.call(rbind, lapply(seq_len(dim(rotated)[3]), function(i) {
+  data.frame(
+    SampleID = dimnames(rotated)[[1]],
+    Method   = dimnames(rotated)[[3]][i],
+    x        = rotated[, 1, i],
+    y        = rotated[, 2, i]
+  )
+}))
+
+# ============================================================
+# 7. ATTACH TREATMENT METADATA (cleaned sample IDs)
+# ============================================================
+meta_lookup <- as(sample_data(ps_NPT), "data.frame")
+meta_lookup$SampleID <- sub("^NPT_", "", rownames(meta_lookup))
+meta_lookup$SampleID <- sub("\\..*$", "", meta_lookup$SampleID)
+
+gpa_df <- left_join(gpa_df,
+                    meta_lookup[, c("SampleID", "Treatment")],
+                    by = "SampleID")
+gpa_df$Treatment <- factor(gpa_df$Treatment,
+                           levels = c("Healthy", "Pectobacterium", "Verticillium"))
+
+# ============================================================
+# 8. TREATMENT x METHOD CENTROIDS
+# ============================================================
+centroid_df <- gpa_df %>%
+  group_by(Method, Treatment) %>%
+  summarise(x = mean(x), y = mean(y), .groups = "drop")
+
+# ============================================================
+# 9. CONVEX HULLS — spread of each Treatment group across methods
+# ============================================================
+hull_df <- gpa_df %>%
+  group_by(Treatment) %>%
+  dplyr::slice(chull(x, y)) %>%
+  ungroup()
+
+# ============================================================
+# 10. STATIC BASE PLOT
+# ============================================================
+p_gpa <- ggplot() +
+  geom_polygon(data = hull_df, aes(x = x, y = y, fill = Treatment, group = Treatment),
+               alpha = 0.12, colour = NA) +
+  geom_path(data = gpa_df, aes(x = x, y = y, group = SampleID),
+            colour = "grey70", alpha = 0.4, linewidth = 0.3) +
+  geom_point(data = gpa_df, aes(x = x, y = y, colour = Treatment, shape = Method),
+             size = 2.2, alpha = 0.6) +
+  geom_path(data = centroid_df, aes(x = x, y = y, group = Treatment, colour = Treatment),
+            linewidth = 0.6, linetype = "dashed") +
+  geom_point(data = centroid_df, aes(x = x, y = y, colour = Treatment, shape = Method),
+             size = 5, stroke = 1.2) +
+  scale_colour_manual(values = col_treatment) +
+  scale_fill_manual(values = col_treatment) +
+  scale_shape_manual(values = c(NPT = 16, PT = 17, NPS = 15, PS = 18)) +
+  labs(
+    title    = "Generalized Procrustes Alignment — Sample-Type Spread Across Pipelines",
+    subtitle = "Shaded areas = spread of each sample type due to method | Bold shapes = Method-specific centroid per sample type",
+    caption  = rmsd_caption,
+    x = "GPA-aligned PC1", y = "GPA-aligned PC2"
+  ) +
+  theme_bw(base_size = 16) +
+  theme(legend.position = "right",
+        plot.title      = element_text(face = "bold", size = 16),
+        plot.caption    = element_text(size = 10, hjust = 0))
+
+p_gpa
+
+# Save static plot at a 2:1 (width:height) aspect ratio
+ggsave("procrustes_gpa_plot.png", plot = p_gpa,
+       width = 16, height = 8, units = "in", dpi = 300)
+
+
+```
+
+```{r}
+# ============================================================
+# 11. ANIMATION — highlight 3 random samples' paths across methods
+# ============================================================
+
+set.seed(41)
+
+highlight_samples <- gpa_df %>%
+  distinct(SampleID, Treatment) %>%
+  group_by(Treatment) %>%
+  slice_sample(n = 1) %>%
+  ungroup() %>%
+  pull(SampleID)
+
+method_order <- c("NPT", "NPS", "PT", "PS")
+
+highlight_df <- gpa_df %>%
+  filter(SampleID %in% highlight_samples) %>%
+  mutate(step = match(Method, method_order)) %>%
+  arrange(SampleID, step)
+
+p_anim <- p_gpa +
+  geom_path(data = highlight_df,
+            aes(x = x, y = y, group = SampleID),
+            colour = "black", linewidth = 1.3, alpha = 0.9) +
+  geom_point(data = highlight_df,
+             aes(x = x, y = y, group = SampleID),
+             colour = "black", size = 5) +
+  geom_text(data = highlight_df,
+            aes(x = x, y = y, label = SampleID, group = SampleID),
+            vjust = -1.3, fontface = "bold", size = 4, colour = "black") +
+  labs(subtitle = "Black trail = highlighted sample path across pipelines | Step: {round(frame_along)}") +
+  transition_reveal(step)
+
+# Render at a 2:1 aspect ratio (pixels)
+anim_out <- gganimate::animate(p_anim,
+                               nframes   = 100,
+                               fps       = 10,
+                               end_pause = 20,
+                               width     = 1600,
+                               height    = 800,
+                               res       = 150,
+                               renderer  = gganimate::gifski_renderer())
+
+# If animate() ever falls back to returning frame paths instead of a
+# compiled animation object, stitch manually instead:
+# gifski(png_files = anim_out, gif_file = "procrustes_sample_paths.gif",
+#        width = 1600, height = 800, delay = 1/10)
+
+gganimate::anim_save("procrustes_sample_paths.gif", animation = anim_out)
+```
+
+### Mantel Test
+
+```{r}
+library(scales)
+
+# ============================================================
+# 1. Compute Mantel tests for ALL pairwise method combinations
+# ============================================================
+dist_list <- list(NPT = dist_NPT, PT = dist_PT, NPS = dist_NPS, PS = dist_PS)
+method_names <- names(dist_list)
+
+pair_combos <- combn(method_names, 2, simplify = FALSE)
+
+mantel_full <- lapply(pair_combos, function(pair) {
+  res <- mantel(dist_list[[pair[1]]], dist_list[[pair[2]]],
+                method = "pearson", permutations = 999)
+  data.frame(Method1 = pair[1], Method2 = pair[2],
+             r = round(res$statistic, 3), p = res$signif)
+})
+
+mantel_full_df <- do.call(rbind, mantel_full)
+
+# ---- Mirror the pairs so the heatmap is symmetric, and add the diagonal (r = 1) ----
+mantel_mirror <- rbind(
+  mantel_full_df,
+  data.frame(Method1 = mantel_full_df$Method2, Method2 = mantel_full_df$Method1,
+             r = mantel_full_df$r, p = mantel_full_df$p),
+  data.frame(Method1 = method_names, Method2 = method_names, r = 1, p = 0)
+)
+
+mantel_mirror$Method1 <- factor(mantel_mirror$Method1, levels = method_names)
+mantel_mirror$Method2 <- factor(mantel_mirror$Method2, levels = method_names)
+
+# ---- Significance stars ----
+mantel_mirror$sig_label <- cut(mantel_mirror$p,
+                               breaks = c(-Inf, 0.001, 0.01, 0.05, Inf),
+                               labels = c("***", "**", "*", ""))
+
+mantel_mirror$cell_label <- paste0(mantel_mirror$r, "\n", mantel_mirror$sig_label)
+
+# ============================================================
+# 2. Heatmap
+# ============================================================
+p_mantel <- ggplot(mantel_mirror, aes(x = Method1, y = Method2, fill = r)) +
+  geom_tile(colour = "white", linewidth = 1) +
+  geom_text(aes(label = cell_label), fontface = "bold", colour = "black") +
+  scale_fill_gradientn(
+    colours = c("#d73027", "#fc8d59", "#fee08b", "#91cf60", "#1a9850"),
+    values  = rescale(c(0.4, 0.5, 0.7, 0.9, 1)),
+    limits  = c(0.4, 1),
+    breaks  = c(0.5, 0.7, 0.9),
+    labels  = c("Weak (0.5)", "Moderate (0.7)", "High (0.9)"),
+    name    = "Mantel r",
+    guide   = guide_colourbar(barheight = unit(4, "cm"))
+  ) +
+  labs(
+    title    = "Pairwise Method Agreement — Mantel Test on Full Distance Matrices",
+    subtitle = "Aitchison distance | Same samples across all methods — high agreement expected if method has minimal effect\n*** p<0.001  ** p<0.01  * p<0.05",
+    x = NULL, y = NULL
+  ) +
+  coord_fixed() +
+  theme_bw() +
+  theme(plot.title    = element_text(face = "bold"),
+        plot.subtitle = element_text(),
+        panel.grid    = element_blank())
+
+p_mantel
+
+#ggsave("mantel_agreement_heatmap.png", plot = p_mantel,
+#       width = 8, height = 7, units = "in", dpi = 300)
+```

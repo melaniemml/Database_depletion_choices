@@ -1,14 +1,14 @@
-﻿,Treatment,Host,Database,Method
-KH1.cladeReads,Healthy,Potato,Kraken Pluspf,PK
-KH2.cladeReads,Healthy,Potato,Kraken Pluspf,PK
-KH3.cladeReads,Healthy,Potato,Kraken Pluspf,PK
-KH4.cladeReads,Pectobacterium ,Potato,Kraken Pluspf,PK
-KP1.cladeReads,Pectobacterium,Potato,Kraken Pluspf,PK
-KP2.cladeReads,Pectobacterium,Potato,Kraken Pluspf,PK
-KP3.cladeReads,Pectobacterium,Potato,Kraken Pluspf,PK
-KP4.cladeReads,Pectobacterium,Potato,Kraken Pluspf,PK
-KP5.cladeReads,Pectobacterium,Potato,Kraken Pluspf,PK
-KV1.cladeReads,Verticillium,Potato,Kraken Pluspf,PK
-KV2.cladeReads,Verticillium,Potato,Kraken Pluspf,PK
-KV4.cladeReads,Verticillium,Potato,Kraken Pluspf,PK
-KV5.cladeReads,Verticillium,Potato,Kraken Pluspf,PK
+﻿,Treatment,Host,Database,Method,Unclassified
+KH1.cladeReads,Healthy,Potato,Kraken Pluspf,PS,27457450
+KH2.cladeReads,Healthy,Potato,Kraken Pluspf,PS,43687869
+KH3.cladeReads,Healthy,Potato,Kraken Pluspf,PS,38732786
+KH4.cladeReads,Pectobacterium ,Potato,Kraken Pluspf,PS,40281915
+KP1.cladeReads,Pectobacterium,Potato,Kraken Pluspf,PS,21607306
+KP2.cladeReads,Pectobacterium,Potato,Kraken Pluspf,PS,23203483
+KP3.cladeReads,Pectobacterium,Potato,Kraken Pluspf,PS,28611519
+KP4.cladeReads,Pectobacterium,Potato,Kraken Pluspf,PS,36454517
+KP5.cladeReads,Pectobacterium,Potato,Kraken Pluspf,PS,28415844
+KV1.cladeReads,Verticillium,Potato,Kraken Pluspf,PS,26738183
+KV2.cladeReads,Verticillium,Potato,Kraken Pluspf,PS,40959073
+KV4.cladeReads,Verticillium,Potato,Kraken Pluspf,PS,24818642
+KV5.cladeReads,Verticillium,Potato,Kraken Pluspf,PS,37101531

@@ -1,14 +1,14 @@
-﻿,Treatment,Host,Database,Method
-KH1.cladeReads,Healthy,Potato,CBDB,PS
-KH2.cladeReads,Healthy,Potato,CBDB,PS
-KH3.cladeReads,Healthy,Potato,CBDB,PS
-KH4.cladeReads,Pectobacterium ,Potato,CBDB,PS
-KP1.cladeReads,Pectobacterium,Potato,CBDB,PS
-KP2.cladeReads,Pectobacterium,Potato,CBDB,PS
-KP3.cladeReads,Pectobacterium,Potato,CBDB,PS
-KP4.cladeReads,Pectobacterium,Potato,CBDB,PS
-KP5.cladeReads,Pectobacterium,Potato,CBDB,PS
-KV1.cladeReads,Verticillium,Potato,CBDB,PS
-KV2.cladeReads,Verticillium,Potato,CBDB,PS
-KV4.cladeReads,Verticillium,Potato,CBDB,PS
-KV5.cladeReads,Verticillium,Potato,CBDB,PS
+﻿,Treatment,Host,Database,Method,Unclassified
+KH1.cladeReads,Healthy,Potato,CBDB,PT,28786243
+KH2.cladeReads,Healthy,Potato,CBDB,PT,45786734
+KH3.cladeReads,Healthy,Potato,CBDB,PT,40511221
+KH4.cladeReads,Pectobacterium ,Potato,CBDB,PT,42147205
+KP1.cladeReads,Pectobacterium,Potato,CBDB,PT,22585227
+KP2.cladeReads,Pectobacterium,Potato,CBDB,PT,24279881
+KP3.cladeReads,Pectobacterium,Potato,CBDB,PT,29913653
+KP4.cladeReads,Pectobacterium,Potato,CBDB,PT,38167201
+KP5.cladeReads,Pectobacterium,Potato,CBDB,PT,29743877
+KV1.cladeReads,Verticillium,Potato,CBDB,PT,27906133
+KV2.cladeReads,Verticillium,Potato,CBDB,PT,42372900
+KV4.cladeReads,Verticillium,Potato,CBDB,PT,25780293
+KV5.cladeReads,Verticillium,Potato,CBDB,PT,38723576
