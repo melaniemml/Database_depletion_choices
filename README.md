@@ -1,4 +1,4 @@
-# Covering all our bases: The database problem for Plant Disease Diagnostics 
+# Covering all our bases: The use of metagenomics for plant disease diagnostics
 This repository contains the code and files needed to reproduce the analysis in the publication: 
 Raw sequences can be obtained through NCBI under Bioproject PRJNA1545009.
 Pre-procesing scripts are contained in the directory of the same name. 
